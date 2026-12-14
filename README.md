@@ -1,6 +1,4 @@
-# card-transactions-databricks
-
- # Card Transactions Data Quality Pipeline on Databricks
+# Card Transactions Data Quality Pipeline on Databricks
 
 ## The problem
 
@@ -27,7 +25,7 @@ flowchart LR
 | Bronze | `bronze_transactions` | Every row exactly as it arrived, read as text, plus `_source_file` and `_ingested_at` |
 | Silver | `silver_transactions` | Rows that passed every check, with real types (`DECIMAL(12,2)`, `TIMESTAMP`), merchant category and region |
 | Silver | `quarantine_transactions` | Rows that failed a check, kept unchanged, with `dq_reason` and `_quarantined_at` |
-| Gold | *(in progress)* | Daily spend by merchant category and region |
+| Gold | `gold_daily_spend` | Daily spend by merchant category and region. Grain: one row per day + category + region (30 × 6 × 4 = 720 rows) |
 
 ## The data
 
@@ -52,6 +50,7 @@ Landing files: **1,004,975 rows** (1,000,000 + 4,975 duplicate copies).
 - **Quarantine, don't delete.** Bad rows are kept with a reason, so they can be reviewed and re-processed (for example, when a late-arriving merchant is added).
 - **Reconciliation check:** the job fails if `bronze rows != silver rows + quarantine rows`.
 - **Cents check uses the median** amount per merchant category (`amount > 10 × median`). The median is not pulled up by the bad rows the way an average would be.
+- **Gold checks its own grain:** the job fails unless gold has exactly 720 rows and 30 distinct dates. This check found a real bug: transaction timestamps only covered about 12 days, which has since been fixed.
 
 ## Results
 
@@ -70,13 +69,24 @@ The cents check caught **99.46%** of the bad rows (recall) with **no false alarm
 
 **The 16 missed rows:** 14 electronics and 2 grocery purchases whose cents value still looked like a normal price. For example, a $35.25 electronics purchase arrived as $3,525.00, which is a believable laptop price. These rows reached silver and add **$96,188.40** of spend that never happened.
 
-Gold impact: *(to be added)*
+### Impact on gold: what would finance see?
+
+Total November spend, computed 3 ways:
+
+| Version | Total spend | vs. truth |
+|---|---:|---:|
+| **Truth** (one copy per transaction, cents fixed using the answer key) | $326,025,611.33 | n/a |
+| **No checks** (bronze straight into gold) | $421,233,253.09 | **+$95.2M (+29.2%)** |
+| **This pipeline** (gold built from silver) | $323,205,008.25 | −$2.8M (−0.87%) |
+
+- **Only 0.3% of rows were sent in cents, but without checks they make total spend 29% too high.** One cents row counts as much as 100 normal rows. Every category was inflated by 28–32%.
+- The pipeline's −0.87% is **known and explained**: those rows wait in quarantine with a reason (unknown merchants, null customers, caught cents rows). Only the 16 missed cents rows ($96,188.40, 0.03% of spend) are actually wrong.
 
 ## How to run
 
 1. Sign up for [Databricks Free Edition](https://login.databricks.com/?dbx_source=docs&intent=CE_SIGN_UP).
 2. In Databricks: **Workspace → Create → Git folder**, and clone this repo.
-3. Run the notebooks in order: `01_generate_data`, `02_bronze`, `03_silver`.
+3. Run the notebooks in order: `01_generate_data`, `02_bronze`, `03_silver`, `04_gold`.
 
 Everything uses the `workspace.card_txn` schema and serverless compute. No cloud costs.
 
